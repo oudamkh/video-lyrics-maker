@@ -1,0 +1,89 @@
+"use client";
+
+import { AudioUploader } from "@/features/audio/AudioUploader";
+import { TransportControls } from "@/features/audio/TransportControls";
+import { Waveform } from "@/features/audio/Waveform";
+import { KaraokeSyncPanel } from "@/features/lyrics/KaraokeSyncPanel";
+import { LyricsEditor } from "@/features/lyrics/LyricsEditor";
+import { ExportDialog } from "@/features/export/ExportDialog";
+import { ProjectNotices } from "@/features/project/ProjectNotices";
+import { ProjectToolbar } from "@/features/project/ProjectToolbar";
+import { SessionManager } from "@/features/project/SessionManager";
+import { TemplatesPanel } from "@/features/templates/TemplatesPanel";
+import { Preview } from "@/features/preview/Preview";
+import { BackgroundPanel } from "@/features/style/BackgroundPanel";
+import { StylePanel } from "@/features/style/StylePanel";
+import { Timeline } from "@/features/timeline/Timeline";
+import { useProjectStore } from "@/store/project-store";
+import type { EditorMode } from "@/types/lyrics";
+
+const TABS: { id: EditorMode; label: string }[] = [
+  { id: "edit", label: "Lyrics" },
+  { id: "sync", label: "Sync" },
+  { id: "style", label: "Style" },
+  { id: "background", label: "Backdrop" },
+  { id: "templates", label: "Templates" },
+];
+
+export default function Home() {
+  const mode = useProjectStore((s) => s.mode);
+  const setMode = useProjectStore((s) => s.setMode);
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
+      <SessionManager />
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Lyrics Video Studio</h1>
+          <p className="text-sm text-mute">Add a song, bring in the words, time each line, and style the video.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <ProjectToolbar />
+          <ExportDialog />
+        </div>
+      </header>
+      <ProjectNotices />
+
+      <main className="grid flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <section aria-label="Audio" className="min-w-0 space-y-4">
+          <Preview />
+          <AudioUploader />
+          <Waveform />
+          <TransportControls />
+        </section>
+
+        <section aria-label="Editor" className="min-w-0 space-y-4 self-start rounded-xl border border-line bg-panel/60 p-4">
+          <div role="tablist" aria-label="Editor panels" className="flex gap-1 rounded-lg bg-ink p-1">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={mode === t.id}
+                aria-controls={`panel-${t.id}`}
+                type="button"
+                onClick={() => setMode(t.id)}
+                className={`flex-1 rounded-md px-1.5 py-1.5 text-[13px] font-medium ${
+                  mode === t.id ? "bg-raised text-text" : "text-mute hover:text-text"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div role="tabpanel" id={`panel-${mode}`} aria-labelledby={`tab-${mode}`}>
+            {mode === "edit" && <LyricsEditor />}
+            {mode === "sync" && <KaraokeSyncPanel />}
+            {mode === "style" && <StylePanel />}
+            {mode === "background" && <BackgroundPanel />}
+            {mode === "templates" && <TemplatesPanel />}
+          </div>
+        </section>
+
+        <div className="min-w-0 lg:col-span-2">
+          <Timeline />
+        </div>
+      </main>
+    </div>
+  );
+}
