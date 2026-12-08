@@ -1,6 +1,6 @@
 {
   "name": "next-video-lyrics",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "fflate": "^0.8.3",
     "lucide-react": "^0.468.0",
     "music-metadata": "^11.0.0",
