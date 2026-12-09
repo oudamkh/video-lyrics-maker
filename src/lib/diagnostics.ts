@@ -1,48 +1,50 @@
-/** A small in-memory ring buffer of errors, so a crash screen can offer "copy details". */
-interface Entry {
+import { idbGet, idbSet } from "@/lib/project/idb";
+
+export interface LoggedError {
   at: number;
-  scope: string;
+  source: string;
   message: string;
   stack?: string;
 }
 
+const KEY = "diag:errors";
 const MAX = 50;
-const entries: Entry[] = [];
+let memory: LoggedError[] = [];
+let installed = false;
 
-export function logError(scope: string, err: unknown, extra?: string) {
+const NOISE = /ResizeObserver loop|ERR_NAME_NOT_RESOLVED|Script error\.?$/;
+
+export function logError(source: string, err: unknown) {
   const e = err instanceof Error ? err : new Error(typeof err === "string" ? err : JSON.stringify(err));
-  entries.push({ at: Date.now(), scope, message: e.message, stack: [e.stack, extra].filter(Boolean).join("\n") });
-  if (entries.length > MAX) entries.shift();
-  console.error(`[${scope}]`, err);
+  if (NOISE.test(e.message)) return;
+  memory = [...memory, { at: Date.now(), source, message: e.message, stack: e.stack?.split("\n").slice(0, 6).join("\n") }].slice(-MAX);
+  void idbSet(KEY, memory);
 }
 
-export function recentErrors(): readonly Entry[] {
-  return entries;
+export function recentErrors(): LoggedError[] {
+  return memory;
 }
 
-export function formatReport(): string {
-  const nav = typeof navigator === "undefined" ? null : navigator;
-  const head = [
-    "Lyrics Video Studio diagnostics",
-    `Time: ${new Date().toISOString()}`,
-    `Agent: ${nav?.userAgent ?? "unknown"}`,
-    `Memory (GB, approx.): ${(nav as { deviceMemory?: number } | null)?.deviceMemory ?? "unknown"}`,
+/** Catch anything the React tree doesn't: event handlers, promises, workers. Also loads errors from last time. */
+export function installGlobalErrorHandlers() {
+  if (installed || typeof window === "undefined") return;
+  installed = true;
+  void idbGet<LoggedError[]>(KEY).then((saved) => {
+    if (Array.isArray(saved)) memory = [...saved, ...memory].slice(-MAX);
+  });
+  window.addEventListener("error", (e) => logError("window", e.error ?? e.message));
+  window.addEventListener("unhandledrejection", (e) => logError("promise", e.reason));
+}
+
+/** Plain-text report a person can paste into a bug report. Contains no lyrics or file contents. */
+export function diagnosticsReport(extra: Record<string, unknown> = {}): string {
+  const lines = [
+    `Lyrics Video Studio diagnostics · ${new Date().toISOString()}`,
+    `User agent: ${typeof navigator !== "undefined" ? navigator.userAgent : "n/a"}`,
+    ...Object.entries(extra).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`),
     "",
+    `Recent errors (${memory.length}):`,
+    ...memory.map((e) => `- ${new Date(e.at).toISOString()} [${e.source}] ${e.message}${e.stack ? "\n    " + e.stack.replaceAll("\n", "\n    ") : ""}`),
   ];
-  const body = entries.length
-    ? entries.map((x) => `[${new Date(x.at).toISOString()}] ${x.scope}: ${x.message}\n${x.stack ?? ""}`)
-    : ["No errors recorded."];
-  return [...head, ...body].join("\n");
-}
-
-/** Mount once. Records uncaught errors and unhandled promise rejections. */
-export function installGlobalHandlers(): () => void {
-  const onError = (e: ErrorEvent) => logError("window", e.error ?? e.message);
-  const onRejection = (e: PromiseRejectionEvent) => logError("promise", e.reason ?? "Unhandled rejection");
-  window.addEventListener("error", onError);
-  window.addEventListener("unhandledrejection", onRejection);
-  return () => {
-    window.removeEventListener("error", onError);
-    window.removeEventListener("unhandledrejection", onRejection);
-  };
+  return lines.join("\n");
 }

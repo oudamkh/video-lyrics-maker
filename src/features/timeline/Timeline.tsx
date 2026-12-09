@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Magnet, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { usePlayerStore } from "@/store/player-store";
 import { useProjectStore } from "@/store/project-store";
 import { PPS_MAX, PPS_MIN, SNAP_STEPS, useTimelineStore } from "@/store/timeline-store";
 import type { LyricLine } from "@/types/lyrics";
 import { LANE_GAP, LANE_H, LyricBlock } from "./LyricBlock";
+import { FIT_TIMELINE_EVENT } from "@/lib/shortcut-actions";
+import { visibleLines, visibleWindow } from "@/lib/virtual";
+import { OtherTrackRows } from "./OtherTrackRows";
 import { Playhead } from "./Playhead";
 import { Ruler } from "./Ruler";
 import { SelectedLineEditor } from "./SelectedLineEditor";
@@ -37,16 +40,44 @@ export function Timeline() {
   const seek = usePlayerStore((s) => s.seek);
   const { pps, snapOn, snapStep, selectedId, setPps, setSnapOn, setSnapStep } = useTimelineStore();
   const scrollerRef = useRef<HTMLDivElement>(null);
-
-  // Only blocks near the visible part of the timeline are mounted. A long song with thousands of
-  // lines would otherwise keep thousands of draggable elements alive.
   const [view, setView] = useState({ left: 0, width: 1200 });
-  const lastLeft = useRef(0);
 
   const { map: lanes, laneCount } = useMemo(() => assignLanes(lines), [lines]);
   const untimed = lines.filter((l) => l.start === null).length;
   const width = Math.max(duration * pps, 1);
   const lanesHeight = laneCount * (LANE_H + LANE_GAP) + LANE_GAP;
+
+  // Virtualisation: only blocks and ticks near the viewport are mounted.
+  const win = visibleWindow(view.left, view.width, width);
+  const shown = useMemo(
+    () => visibleLines(lines, pps, win.from, win.to, selectedId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lines, pps, win.from, win.to, selectedId],
+  );
+
+  const readView = useCallback(() => {
+    const el = scrollerRef.current;
+    if (el) setView((v) => (v.left === el.scrollLeft && v.width === el.clientWidth ? v : { left: el.scrollLeft, width: el.clientWidth }));
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(readView);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(onScroll);
+    ro.observe(el);
+    readView();
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+    };
+  }, [ready, readView]);
 
   // Ctrl/Cmd + wheel zooms around the cursor.
   useEffect(() => {
@@ -69,36 +100,6 @@ export function Timeline() {
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const measure = () => {
-      lastLeft.current = el.scrollLeft;
-      setView({ left: el.scrollLeft, width: el.clientWidth });
-    };
-    const onScroll = () => {
-      // update in coarse steps; a block-by-block refresh on every pixel isn't needed
-      if (Math.abs(el.scrollLeft - lastLeft.current) > el.clientWidth / 4) measure();
-    };
-    measure();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      ro.disconnect();
-    };
-  }, [ready, pps]);
-
-  const visible = useMemo(() => {
-    const margin = view.width; // one screen of slack either side
-    const from = Math.max(0, view.left - margin) / pps;
-    const to = (view.left + view.width + margin) / pps;
-    return lines.filter(
-      (l) => l.start !== null && l.end !== null && l.end >= from && l.start <= to,
-    );
-  }, [lines, view, pps]);
-
   function seekFromPointer(e: React.PointerEvent) {
     const el = scrollerRef.current;
     if (!el || !ready) return;
@@ -106,12 +107,18 @@ export function Timeline() {
     seek(x / pps);
   }
 
-  function fit() {
+  const fit = useCallback(() => {
     const el = scrollerRef.current;
-    if (!el || !duration) return;
-    setPps((el.clientWidth - 16) / duration);
+    const d = usePlayerStore.getState().duration;
+    if (!el || !d) return;
+    useTimelineStore.getState().setPps((el.clientWidth - 16) / d);
     el.scrollLeft = 0;
-  }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener(FIT_TIMELINE_EVENT, fit);
+    return () => window.removeEventListener(FIT_TIMELINE_EVENT, fit);
+  }, [fit]);
 
   const iconBtn = "grid size-8 place-items-center rounded-md border border-line hover:bg-raised disabled:opacity-40";
   const gridPx = snapStep * pps;
@@ -178,7 +185,7 @@ export function Timeline() {
           <div ref={scrollerRef} className="overflow-x-auto rounded-lg border border-line bg-ink">
             <div className="relative" style={{ width }}>
               <div onPointerDown={seekFromPointer} className="cursor-pointer">
-                <Ruler duration={duration} pps={pps} />
+                <Ruler pps={pps} fromPx={win.from} toPx={win.to} />
               </div>
               <div
                 className="relative cursor-pointer"
@@ -192,7 +199,7 @@ export function Timeline() {
                 }}
                 onPointerDown={(e) => e.target === e.currentTarget && seekFromPointer(e)}
               >
-                {visible.map((line) => (
+                {shown.map((line) => (
                   <LyricBlock
                     key={line.id}
                     line={line}
@@ -204,13 +211,14 @@ export function Timeline() {
                   />
                 ))}
               </div>
+              <OtherTrackRows pps={pps} fromPx={win.from} toPx={win.to} />
               <Playhead pps={pps} scrollerRef={scrollerRef} />
             </div>
           </div>
 
           <p className="text-xs text-mute">
             Drag a block to move it, drag its edges to resize. With a block focused, arrow keys nudge it
-            (Shift for ×10, Alt to change the end). Ctrl + scroll zooms.
+            (Shift for ×10, Alt to change the end). Ctrl + scroll zooms. Press ? for all shortcuts.
             {untimed > 0 && ` ${untimed} ${untimed === 1 ? "line isn't" : "lines aren't"} timed yet — use Karaoke sync.`}
           </p>
           <SelectedLineEditor />

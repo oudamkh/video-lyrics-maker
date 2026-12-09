@@ -6,10 +6,10 @@ import { usePlayerStore } from "@/store/player-store";
 export function Playhead({
   pps,
   scrollerRef,
-}: Readonly<{
+}: {
   pps: number;
   scrollerRef: RefObject<HTMLDivElement | null>;
-}>) {
+}) {
   const t = usePlayerStore((s) => s.currentTime);
   const playing = usePlayerStore((s) => s.playing);
   const x = t * pps;
@@ -29,7 +29,7 @@ export function Playhead({
       className="pointer-events-none absolute inset-y-0 left-0 z-20 w-px bg-stage"
       style={{ transform: `translateX(${x}px)` }}
     >
-      <div className="absolute -left-1.25 top-0 size-0 border-x-[5.5px] border-t-8 border-x-transparent border-t-stage" />
+      <div className="absolute -left-[5px] top-0 size-0 border-x-[5.5px] border-t-[8px] border-x-transparent border-t-stage" />
     </div>
   );
 }

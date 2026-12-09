@@ -1,13 +1,14 @@
 "use client";
 
 import { formatClock } from "@/lib/time";
+import { tickTimes } from "@/lib/virtual";
 
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300];
 
-export function Ruler({ duration, pps }: Readonly<{ duration: number; pps: number }>) {
+/** Only ticks inside the visible window are rendered. */
+export function Ruler({ pps, fromPx, toPx }: { pps: number; fromPx: number; toPx: number }) {
   const step = STEPS.find((s) => s * pps >= 80) ?? 600;
-  const ticks: number[] = [];
-  for (let t = 0; t <= duration; t += step) ticks.push(t);
+  const ticks = tickTimes(step, fromPx / pps, toPx / pps);
 
   return (
     <div className="relative h-7 border-b border-line" aria-hidden>

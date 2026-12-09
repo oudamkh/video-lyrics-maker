@@ -1,6 +1,5 @@
 "use client";
 
-import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AudioUploader } from "@/features/audio/AudioUploader";
 import { TransportControls } from "@/features/audio/TransportControls";
 import { Waveform } from "@/features/audio/Waveform";
@@ -10,6 +9,13 @@ import { ExportDialog } from "@/features/export/ExportDialog";
 import { ProjectNotices } from "@/features/project/ProjectNotices";
 import { ProjectToolbar } from "@/features/project/ProjectToolbar";
 import { SessionManager } from "@/features/project/SessionManager";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { MetricsHud } from "@/features/metrics/MetricsHud";
+import { recoverFromAutosave } from "@/lib/project/session";
+import { ShortcutsDialog } from "@/features/shortcuts/ShortcutsDialog";
+import { useShortcuts } from "@/features/shortcuts/useShortcuts";
+import { TrackBar } from "@/features/tracks/TrackBar";
+import { TracksPanel } from "@/features/tracks/TracksPanel";
 import { TemplatesPanel } from "@/features/templates/TemplatesPanel";
 import { Preview } from "@/features/preview/Preview";
 import { BackgroundPanel } from "@/features/style/BackgroundPanel";
@@ -24,15 +30,19 @@ const TABS: { id: EditorMode; label: string }[] = [
   { id: "style", label: "Style" },
   { id: "background", label: "Backdrop" },
   { id: "templates", label: "Templates" },
+  { id: "tracks", label: "Tracks" },
 ];
 
 export default function Home() {
   const mode = useProjectStore((s) => s.mode);
   const setMode = useProjectStore((s) => s.setMode);
+  useShortcuts();
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
       <SessionManager />
+      <ShortcutsDialog />
+      <MetricsHud />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <img
@@ -45,7 +55,7 @@ export default function Home() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <ProjectToolbar />
-          <ErrorBoundary name="The export panel">
+          <ErrorBoundary label="export">
             <ExportDialog />
           </ErrorBoundary>
         </div>
@@ -54,18 +64,17 @@ export default function Home() {
 
       <main className="grid flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <section aria-label="Audio" className="min-w-0 space-y-4">
-          <ErrorBoundary name="The preview">
+          <ErrorBoundary label="the preview" onRecover={recoverFromAutosave}>
             <Preview />
           </ErrorBoundary>
-          <ErrorBoundary name="The audio player">
-            <AudioUploader />
-            <Waveform />
-            <TransportControls />
-          </ErrorBoundary>
+          <AudioUploader />
+          <Waveform />
+          <TransportControls />
         </section>
 
         <section aria-label="Editor" className="min-w-0 space-y-4 self-start rounded-xl border border-line bg-panel/60 p-4">
-          <div role="tablist" aria-label="Editor panels" className="flex gap-1 rounded-lg bg-ink p-1">
+          <TrackBar />
+          <div role="tablist" aria-label="Editor panels" className="grid grid-cols-3 gap-1 rounded-lg bg-ink p-1">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -75,7 +84,7 @@ export default function Home() {
                 aria-controls={`panel-${t.id}`}
                 type="button"
                 onClick={() => setMode(t.id)}
-                className={`flex-1 rounded-md px-1.5 py-1.5 text-[13px] font-medium ${
+                className={`rounded-md px-2 py-1.5 text-sm font-medium ${
                   mode === t.id ? "bg-raised text-text" : "text-mute hover:text-text"
                 }`}
               >
@@ -83,19 +92,20 @@ export default function Home() {
               </button>
             ))}
           </div>
+          <ErrorBoundary label="this panel" onRecover={recoverFromAutosave}>
           <div role="tabpanel" id={`panel-${mode}`} aria-labelledby={`tab-${mode}`}>
-            <ErrorBoundary name="This panel">
-              {mode === "edit" && <LyricsEditor />}
-              {mode === "sync" && <KaraokeSyncPanel />}
-              {mode === "style" && <StylePanel />}
-              {mode === "background" && <BackgroundPanel />}
-              {mode === "templates" && <TemplatesPanel />}
-            </ErrorBoundary>
+            {mode === "edit" && <LyricsEditor />}
+            {mode === "sync" && <KaraokeSyncPanel />}
+            {mode === "style" && <StylePanel />}
+            {mode === "background" && <BackgroundPanel />}
+            {mode === "templates" && <TemplatesPanel />}
+            {mode === "tracks" && <TracksPanel />}
           </div>
+          </ErrorBoundary>
         </section>
 
         <div className="min-w-0 lg:col-span-2">
-          <ErrorBoundary name="The timeline">
+          <ErrorBoundary label="the timeline" onRecover={recoverFromAutosave}>
             <Timeline />
           </ErrorBoundary>
         </div>

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { idbGet, idbSet } from "@/lib/project/idb";
 import { renderFrame } from "@/lib/render/frame";
-import { BUILTIN_TEMPLATES, isTemplate, type Template } from "@/lib/templates";
+import { BUILTIN_TEMPLATES, isTemplate, TEMPLATE_CATEGORIES, type Template, type TemplateCategory } from "@/lib/templates";
 import { DEFAULT_STYLE, useStyleStore } from "@/store/style-store";
 
 const TEMPLATES_KEY = "templates";
 
-function Thumb({ template }: Readonly<{ template: Template }>) {
+function Thumb({ template }: { template: Template }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
@@ -17,8 +17,12 @@ function Thumb({ template }: Readonly<{ template: Template }>) {
     const merged = { ...DEFAULT_STYLE, ...template.style };
     renderFrame(ctx, 320, 180, {
       t: 2,
-      lines: [{ id: "s", text: "Sing it loud", start: 0, end: 4 }],
-      style: { ...merged, sizePct: merged.sizePct * 1.5, posY: 0.5, maxWidth: 0.9, showNext: false },
+      layers: [
+        {
+          lines: [{ id: "s", text: "Sing it loud", start: 0, end: 4 }],
+          style: { ...merged, sizePct: merged.sizePct * 1.5, posY: 0.5, maxWidth: 0.9, showNext: false },
+        },
+      ],
       background: { kind: "color", color: template.background.color, dim: template.background.dim, url: null, fileName: null, file: null },
       source: null,
     });
@@ -30,6 +34,8 @@ export function TemplatesPanel() {
   const applyTemplate = useStyleStore((s) => s.applyTemplate);
   const [custom, setCustom] = useState<Template[]>([]);
   const [name, setName] = useState("");
+  const [category, setCategory] = useState<TemplateCategory | "All">("All");
+  const shown = category === "All" ? BUILTIN_TEMPLATES : BUILTIN_TEMPLATES.filter((t) => t.category === category);
 
   useEffect(() => {
     void idbGet<unknown>(TEMPLATES_KEY).then((v) => setCustom(Array.isArray(v) ? v.filter(isTemplate) : []));
@@ -82,7 +88,20 @@ export function TemplatesPanel() {
       <p className="text-sm text-mute">
         A template sets the text style and background colour. It keeps your lyrics, timing, background file and video shape.
       </p>
-      <ul className="grid grid-cols-2 gap-3">{BUILTIN_TEMPLATES.map((t) => card(t, false))}</ul>
+      <div role="group" aria-label="Template category" className="flex flex-wrap gap-1.5">
+        {(["All", ...TEMPLATE_CATEGORIES] as const).map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-pressed={category === c}
+            onClick={() => setCategory(c)}
+            className={`min-h-9 rounded-full border px-3 py-1 text-sm ${category === c ? "border-stage bg-stage/15" : "border-line text-mute hover:text-text"}`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+      <ul className="grid grid-cols-2 gap-3">{shown.map((t) => card(t, false))}</ul>
 
       <div className="space-y-3">
         <h3 className="text-sm font-semibold">Your templates</h3>

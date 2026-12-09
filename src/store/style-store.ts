@@ -12,6 +12,7 @@ export const DEFAULT_STYLE: LyricStyle = {
   outlineColor: "#000000",
   shadow: 14,
   align: "center",
+  posX: 0.5,
   posY: 0.5,
   maxWidth: 0.82,
   lineHeight: 1.25,

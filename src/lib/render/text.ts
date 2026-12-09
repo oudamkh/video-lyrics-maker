@@ -7,10 +7,8 @@ export interface Token {
   space: boolean;
   punct: boolean;
   width: number;
-  start: number;
-  end: number;
 }
-export interface Row {
+interface Row {
   tokens: Token[];
   width: number;
 }
@@ -34,55 +32,12 @@ function tokenize(text: string): Pick<Token, "text" | "space" | "punct">[] {
   }));
 }
 
-/** Spreads the line's duration over its words by length (no per-word timestamps yet). */
-function timeTokens(tokens: Token[], start: number, end: number) {
-  const weight = (t: Token) => Math.max(1, Array.from(t.text).length);
-  const total = tokens.filter((t) => !t.space).reduce((a, t) => a + weight(t), 0) || 1;
-  const span = Math.max(0.05, (end - start) * 0.9);
-  let acc = 0;
-  for (const t of tokens) {
-    t.start = start + (acc / total) * span;
-    if (!t.space) acc += weight(t);
-    t.end = start + (acc / total) * span;
-  }
-}
-
-function computeLayout(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
+function layout(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
   const tokens: Token[] = tokenize(text).map((t) => ({
     ...t,
     width: ctx.measureText(t.text).width,
-    start: 0,
-    end: 0,
   }));
   return wrap(tokens, maxW);
-}
-
-// Measuring and wrapping text is the costly part of drawing a lyric, and it gives the same answer
-// every frame for the same font, width and text. Cache it (small LRU). Token timings are written
-// fresh just before each draw, so sharing a layout between two lines with equal text is safe.
-const CACHE_MAX = 96;
-const layoutCache = new Map<string, Row[]>();
-
-export function layoutCached(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
-  const key = `${ctx.font}\u0000${Math.round(maxW * 100)}\u0000${text}`;
-  const hit = layoutCache.get(key);
-  if (hit) {
-    layoutCache.delete(key); // refresh recency
-    layoutCache.set(key, hit);
-    return hit;
-  }
-  const rows = computeLayout(ctx, text, maxW);
-  layoutCache.set(key, rows);
-  if (layoutCache.size > CACHE_MAX) layoutCache.delete(layoutCache.keys().next().value as string);
-  return rows;
-}
-
-export const clearLayoutCache = () => layoutCache.clear();
-export const layoutCacheSize = () => layoutCache.size;
-
-// A web font finishing loading changes text widths, so drop what was measured with the fallback.
-if (typeof document !== "undefined" && document.fonts?.addEventListener) {
-  document.fonts.addEventListener("loadingdone", clearLayoutCache);
 }
 
 function wrap(tokens: Token[], maxW: number): Row[] {
@@ -107,6 +62,11 @@ function wrap(tokens: Token[], maxW: number): Row[] {
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** How far the sweep has travelled, 0–1: steady from the line's start, finished a little before it ends. */
+export function sweepProgress(t: number, start: number, end: number): number {
+  return clamp01((t - start) / Math.max(0.05, (end - start) * 0.9));
+}
 
 export interface DrawOpts {
   /** vertical position (px). Centre of the block, or its top edge when anchor is "top". */
@@ -137,35 +97,31 @@ export function drawLyricLine(
 
   const text = style.uppercase ? line.text.toUpperCase() : line.text;
   const maxW = W * style.maxWidth;
-  const rows = layoutCached(ctx, text, maxW);
+  const rows = layout(ctx, text, maxW);
   const lh = px * style.lineHeight;
   const blockH = rows.length * lh;
   if (rows.length === 0) return 0;
 
   const top = o.anchor === "center" ? o.y - blockH / 2 : o.y;
-  const areaLeft = (W - maxW) / 2;
+  // centred on posX, but never allowed to leave the frame
+  const areaLeft = Math.min(Math.max((style.posX ?? 0.5) * W - maxW / 2, 0), W - maxW);
   const strokeW = (px * style.outline) / 50;
   const shadowBlur = (style.shadow / 720) * unit;
 
   ctx.save();
   ctx.globalAlpha = o.alpha;
 
-  // Timings run across the whole line, not per row.
-  const all = rows.flatMap((r) => r.tokens);
-  timeTokens(all, line.start, line.end);
+  // Where each row starts, so the highlight pass can find it again.
+  const rowX = rows.map((row) =>
+    style.align === "left" ? areaLeft : style.align === "right" ? areaLeft + maxW - row.width : areaLeft + (maxW - row.width) / 2,
+  );
 
+  // Pass 1: every glyph in the base colour (outline and shadow included).
   rows.forEach((row, ri) => {
     const cy = top + lh * ri + lh / 2;
-    let x =
-      style.align === "left"
-        ? areaLeft
-        : style.align === "right"
-          ? areaLeft + maxW - row.width
-          : areaLeft + (maxW - row.width) / 2;
-
+    let x = rowX[ri];
     for (const tok of row.tokens) {
       if (!tok.space) {
-        // base pass (outline, shadow, fill)
         if (shadowBlur > 0) {
           ctx.shadowColor = "rgba(0,0,0,0.65)";
           ctx.shadowBlur = shadowBlur;
@@ -182,24 +138,36 @@ export function drawLyricLine(
         ctx.shadowColor = "transparent";
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
-
-        // highlight pass
-        if (o.highlight && style.highlight !== "none") {
-          const p = style.highlight === "line" ? 1 : clamp01((t - tok.start) / Math.max(0.001, tok.end - tok.start));
-          if (p > 0) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(x - 1, cy - lh / 2, tok.width * p + 2, lh);
-            ctx.clip();
-            ctx.fillStyle = style.highlightColor;
-            ctx.fillText(tok.text, x, cy);
-            ctx.restore();
-          }
-        }
       }
       x += tok.width;
     }
   });
+
+  // Pass 2: the highlight, revealed by a clip edge that travels at a constant speed in pixels across the
+  // whole line (row after row). Timing every word separately made the edge jump across each gap and
+  // change speed word to word, which is what read as juddery in motion.
+  if (o.highlight && style.highlight !== "none") {
+    const total = rows.reduce((n, r) => n + r.width, 0);
+    let remaining = (style.highlight === "line" ? 1 : sweepProgress(t, line.start, line.end)) * total;
+    rows.forEach((row, ri) => {
+      const filled = Math.min(row.width, Math.max(0, remaining));
+      remaining -= row.width;
+      if (filled <= 0) return;
+      const cy = top + lh * ri + lh / 2;
+      ctx.save();
+      ctx.beginPath();
+      // the clip's fractional right edge is antialiased, so the edge moves in sub-pixel steps
+      ctx.rect(rowX[ri] - 2, cy - lh / 2, filled + 2 + (filled >= row.width ? 2 : 0), lh);
+      ctx.clip();
+      ctx.fillStyle = style.highlightColor;
+      let x = rowX[ri];
+      for (const tok of row.tokens) {
+        if (!tok.space) ctx.fillText(tok.text, x, cy);
+        x += tok.width;
+      }
+      ctx.restore();
+    });
+  }
 
   ctx.restore();
   return blockH;

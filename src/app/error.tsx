@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { formatReport, logError } from "@/lib/diagnostics";
+import { diagnosticsReport, logError } from "@/lib/diagnostics";
 
 // Next.js 16.3+ passes `retry`; older 16.x passes `reset`. Either re-renders the page.
 export default function AppError({
@@ -28,7 +28,7 @@ export default function AppError({
         </button>
         <button
           type="button"
-          onClick={() => void navigator.clipboard?.writeText(formatReport())}
+          onClick={() => void navigator.clipboard?.writeText(diagnosticsReport())}
           className="rounded-lg border border-line px-4 py-2 hover:bg-raised"
         >
           Copy details

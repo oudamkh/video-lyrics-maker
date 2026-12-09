@@ -1,7 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { FilePlus2, FolderOpen, Save } from "lucide-react";
+import { FilePlus2, FolderOpen, Keyboard, Save } from "lucide-react";
+import { UndoRedo } from "./UndoRedo";
+import { useUiStore } from "@/store/ui-store";
 import { newProject, openProjectFile, saveProjectFile } from "@/lib/project/session";
 import { useSessionStore } from "@/store/session-store";
 
@@ -28,6 +30,17 @@ export function ProjectToolbar() {
       <p aria-live="polite" className={`mr-2 text-sm ${status === "error" ? "text-red-300" : "text-mute"}`}>
         {statusText}
       </p>
+
+      <UndoRedo />
+      <button
+        type="button"
+        onClick={() => useUiStore.getState().setShortcutsOpen(true)}
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts (?)"
+        className="grid size-9 place-items-center rounded-md border border-line hover:bg-raised"
+      >
+        <Keyboard aria-hidden className="size-4" />
+      </button>
 
       {confirming ? (
         <span className="flex items-center gap-2 rounded-md border border-line px-3 py-1.5 text-sm">
