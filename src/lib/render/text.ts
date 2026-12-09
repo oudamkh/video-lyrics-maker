@@ -10,7 +10,7 @@ export interface Token {
   start: number;
   end: number;
 }
-interface Row {
+export interface Row {
   tokens: Token[];
   width: number;
 }
@@ -47,7 +47,7 @@ function timeTokens(tokens: Token[], start: number, end: number) {
   }
 }
 
-function layout(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
+function computeLayout(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
   const tokens: Token[] = tokenize(text).map((t) => ({
     ...t,
     width: ctx.measureText(t.text).width,
@@ -55,6 +55,34 @@ function layout(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[
     end: 0,
   }));
   return wrap(tokens, maxW);
+}
+
+// Measuring and wrapping text is the costly part of drawing a lyric, and it gives the same answer
+// every frame for the same font, width and text. Cache it (small LRU). Token timings are written
+// fresh just before each draw, so sharing a layout between two lines with equal text is safe.
+const CACHE_MAX = 96;
+const layoutCache = new Map<string, Row[]>();
+
+export function layoutCached(ctx: CanvasRenderingContext2D, text: string, maxW: number): Row[] {
+  const key = `${ctx.font}\u0000${Math.round(maxW * 100)}\u0000${text}`;
+  const hit = layoutCache.get(key);
+  if (hit) {
+    layoutCache.delete(key); // refresh recency
+    layoutCache.set(key, hit);
+    return hit;
+  }
+  const rows = computeLayout(ctx, text, maxW);
+  layoutCache.set(key, rows);
+  if (layoutCache.size > CACHE_MAX) layoutCache.delete(layoutCache.keys().next().value as string);
+  return rows;
+}
+
+export const clearLayoutCache = () => layoutCache.clear();
+export const layoutCacheSize = () => layoutCache.size;
+
+// A web font finishing loading changes text widths, so drop what was measured with the fallback.
+if (typeof document !== "undefined" && document.fonts?.addEventListener) {
+  document.fonts.addEventListener("loadingdone", clearLayoutCache);
 }
 
 function wrap(tokens: Token[], maxW: number): Row[] {
@@ -109,7 +137,7 @@ export function drawLyricLine(
 
   const text = style.uppercase ? line.text.toUpperCase() : line.text;
   const maxW = W * style.maxWidth;
-  const rows = layout(ctx, text, maxW);
+  const rows = layoutCached(ctx, text, maxW);
   const lh = px * style.lineHeight;
   const blockH = rows.length * lh;
   if (rows.length === 0) return 0;

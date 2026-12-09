@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AudioUploader } from "@/features/audio/AudioUploader";
 import { TransportControls } from "@/features/audio/TransportControls";
 import { Waveform } from "@/features/audio/Waveform";
@@ -34,22 +35,33 @@ export default function Home() {
       <SessionManager />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Lyrics Video Studio</h1>
+          <img
+              width={220}
+              height={43}
+              src={"/logo.png"}
+              alt="LRC"
+          />
           <p className="text-sm text-mute">Add a song, bring in the words, time each line, and style the video.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <ProjectToolbar />
-          <ExportDialog />
+          <ErrorBoundary name="The export panel">
+            <ExportDialog />
+          </ErrorBoundary>
         </div>
       </header>
       <ProjectNotices />
 
       <main className="grid flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <section aria-label="Audio" className="min-w-0 space-y-4">
-          <Preview />
-          <AudioUploader />
-          <Waveform />
-          <TransportControls />
+          <ErrorBoundary name="The preview">
+            <Preview />
+          </ErrorBoundary>
+          <ErrorBoundary name="The audio player">
+            <AudioUploader />
+            <Waveform />
+            <TransportControls />
+          </ErrorBoundary>
         </section>
 
         <section aria-label="Editor" className="min-w-0 space-y-4 self-start rounded-xl border border-line bg-panel/60 p-4">
@@ -72,16 +84,20 @@ export default function Home() {
             ))}
           </div>
           <div role="tabpanel" id={`panel-${mode}`} aria-labelledby={`tab-${mode}`}>
-            {mode === "edit" && <LyricsEditor />}
-            {mode === "sync" && <KaraokeSyncPanel />}
-            {mode === "style" && <StylePanel />}
-            {mode === "background" && <BackgroundPanel />}
-            {mode === "templates" && <TemplatesPanel />}
+            <ErrorBoundary name="This panel">
+              {mode === "edit" && <LyricsEditor />}
+              {mode === "sync" && <KaraokeSyncPanel />}
+              {mode === "style" && <StylePanel />}
+              {mode === "background" && <BackgroundPanel />}
+              {mode === "templates" && <TemplatesPanel />}
+            </ErrorBoundary>
           </div>
         </section>
 
         <div className="min-w-0 lg:col-span-2">
-          <Timeline />
+          <ErrorBoundary name="The timeline">
+            <Timeline />
+          </ErrorBoundary>
         </div>
       </main>
     </div>

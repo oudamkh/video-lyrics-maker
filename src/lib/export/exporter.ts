@@ -1,6 +1,11 @@
 import type { LyricLine } from "@/types/lyrics";
 import type { AspectKey, BackgroundConfig, LyricStyle } from "@/types/style";
-import { renderFrame, type BackgroundSource } from "@/lib/render/frame";
+import { verifyLicense } from "@/lib/license/token";
+import { makeBackgroundLayer, renderFrame, type BackgroundSource } from "@/lib/render/frame";
+import { prepareWatermark, resolveWatermark, type WatermarkSpec } from "@/lib/render/watermark";
+import { acquireAudioContext } from "./audio-context";
+import { decodeAudio } from "./decode-cache";
+import { ExportCancelled, ExportError, toExportError } from "./errors";
 import {
   AUDIO_BITRATE,
   exportSize,
@@ -10,10 +15,14 @@ import {
   type ContainerFormat,
 } from "./formats";
 
+export { ExportCancelled, ExportError } from "./errors";
+
+/** Everything a job needs, captured when it was queued so later edits can't change it. */
 export interface ExportJob {
   audio: File;
   lines: LyricLine[];
   style: LyricStyle;
+  /** `file` is what's used; the exporter makes (and frees) its own object URL */
   background: BackgroundConfig;
   aspect: AspectKey;
 }
@@ -32,6 +41,9 @@ export interface ExportOptions {
   videoSoundVolume: number;
   /** seconds of fade at the end of the mix */
   fadeOut: number;
+  /** what the person asked for; without a valid licence the standard mark is used regardless */
+  watermark: WatermarkSpec | null;
+  licenseToken: string | null;
 }
 
 export interface ExportHooks {
@@ -46,31 +58,32 @@ export interface ExportResult {
   width: number;
   height: number;
   durationSec: number;
-  /** the tab was hidden at some point, so frames may have been skipped */
+  /** the tab was hidden at some point; the recording was paused while it was */
   interrupted: boolean;
+  pausedSec: number;
   /** frames actually drawn per second of video; below the chosen fps means the machine couldn't keep up */
   achievedFps: number;
   videoBitrate: number;
   audioBitrate: number;
-}
-
-export class ExportCancelled extends Error {
-  constructor() {
-    super("Export cancelled");
-  }
+  watermarked: boolean;
 }
 
 const START_DELAY = 0.15; // seconds between starting the recorder and the first audio sample
+const STALL_MS = 4000; // the audio clock not moving this long means audio has stopped
 
 async function loadBackground(
   bg: BackgroundConfig,
   withSound: boolean,
+  cleanups: (() => void)[],
 ): Promise<{ source: BackgroundSource | null; video: HTMLVideoElement | null }> {
-  if (!bg.url || bg.kind === "color") return { source: null, video: null };
+  if (!bg.file || bg.kind === "color") return { source: null, video: null };
+
+  const url = URL.createObjectURL(bg.file);
+  cleanups.push(() => URL.revokeObjectURL(url));
 
   if (bg.kind === "image") {
     const img = new Image();
-    img.src = bg.url;
+    img.src = url;
     try {
       await img.decode();
     } catch {
@@ -86,8 +99,13 @@ async function loadBackground(
   v.preload = "auto";
   await new Promise<void>((resolve, reject) => {
     v.onloadeddata = () => resolve();
-    v.onerror = () => reject(new Error("Couldn't read the background video."));
-    v.src = bg.url as string;
+    v.onerror = () => reject(new ExportError("background", "Couldn't read the background video."));
+    v.src = url;
+  });
+  cleanups.push(() => {
+    v.pause();
+    v.removeAttribute("src");
+    v.load();
   });
   return { source: { el: v, w: v.videoWidth, h: v.videoHeight }, video: v };
 }
@@ -96,6 +114,9 @@ async function loadBackground(
  * Records the lyric video in real time: every frame comes from renderFrame() (the same code as the
  * preview), the song and optional background-video sound are mixed in Web Audio, and MediaRecorder
  * captures the canvas plus the mix.
+ *
+ * If the tab is hidden mid-export the recording is paused, and resumes when it's back, so the file
+ * stays in sync instead of freezing or skipping.
  */
 export function startExport(
   job: ExportJob,
@@ -125,66 +146,86 @@ export function startExport(
         }
       }
     };
+    const checkCancelled = () => {
+      if (cancelled) throw new ExportCancelled();
+    };
 
     try {
       const fmt = supportedFormats().find((f) => f.format === opts.format);
-      if (!fmt) throw new Error("This browser can't record that format.");
+      if (!fmt) throw new ExportError("unsupported", "This browser can't record that format.");
       const { width, height } = exportSize(job.aspect, opts.shortSide);
+
+      const licence = opts.licenseToken ? await verifyLicense(opts.licenseToken) : null;
+      const watermark = resolveWatermark(opts.watermark, licence?.state === "valid");
 
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
-      canvas.className = "w-full rounded-md";
+      canvas.className = "mx-auto max-h-56 w-auto max-w-full rounded-md";
       hooks.mount?.replaceChildren(canvas);
-      cleanups.push(() => canvas.remove());
+      cleanups.push(() => {
+        canvas.remove();
+        canvas.width = canvas.height = 0; // lets the browser free the pixel buffer now
+      });
       const ctx = canvas.getContext("2d", { alpha: false });
-      if (!ctx) throw new Error("Couldn't create a drawing surface.");
+      if (!ctx) throw new ExportError("unsupported", "Couldn't create a drawing surface.");
 
-      // --- audio: decode the song
-      let ac: AudioContext;
+      // Make sure any web font used by the lyrics is ready before the first frame.
       try {
-        // "Original" keeps the file's own sample rate, so decoding doesn't resample it.
-        ac =
-          opts.audioQuality === "original" && opts.sampleRate
-            ? new AudioContext({ sampleRate: opts.sampleRate, latencyHint: "playback" })
-            : new AudioContext({ latencyHint: "playback" });
+        await document.fonts?.ready;
       } catch {
-        ac = new AudioContext();
+        /* fonts API unavailable */
       }
-      cleanups.push(() => void ac.close().catch(() => {}));
-      await ac.resume();
+
+      // --- audio: context (already unlocked by the tap that queued the job) and the decoded song
+      const { ac, owned } = await acquireAudioContext({
+        sampleRate: opts.audioQuality === "original" ? opts.sampleRate : null,
+      });
+      if (owned) cleanups.push(() => void ac.close().catch(() => {}));
       let buffer: AudioBuffer;
       try {
-        buffer = await ac.decodeAudioData(await job.audio.arrayBuffer());
-      } catch {
-        throw new Error("Couldn't decode the audio file.");
+        buffer = await decodeAudio(ac, job.audio);
+      } catch (e) {
+        throw new ExportError("decode", "Couldn't decode the audio file.", { cause: e });
       }
-      if (cancelled) throw new ExportCancelled();
+      checkCancelled();
       const duration = buffer.duration;
 
       // --- background
       const withVideoSound = opts.videoSoundVolume > 0 && job.background.kind === "video";
-      const bg = await loadBackground(job.background, withVideoSound);
-      cleanups.push(() => bg.video?.pause());
-      if (cancelled) throw new ExportCancelled();
+      const bg = await loadBackground(job.background, withVideoSound, cleanups);
+      checkCancelled();
+
+      // Colour and image backgrounds never change, so draw them once and reuse the result.
+      const layer = bg.video ? null : makeBackgroundLayer(width, height, job.background, bg.source);
+      if (layer) {
+        cleanups.push(() => {
+          layer.width = layer.height = 0;
+        });
+      }
 
       // --- mix: music + optional video sound → master (fade) → recorder
       const dest = ac.createMediaStreamDestination();
       const master = ac.createGain();
       master.connect(dest);
+      cleanups.push(() => master.disconnect());
 
       const music = ac.createBufferSource();
       music.buffer = buffer;
       const musicGain = ac.createGain();
       musicGain.gain.value = opts.musicVolume;
       music.connect(musicGain).connect(master);
-      cleanups.push(() => music.stop());
+      cleanups.push(() => {
+        music.stop();
+        music.disconnect();
+      });
 
       if (bg.video && withVideoSound) {
         const vSource = ac.createMediaElementSource(bg.video);
         const vGain = ac.createGain();
         vGain.gain.value = opts.videoSoundVolume;
         vSource.connect(vGain).connect(master);
+        cleanups.push(() => vSource.disconnect());
       }
 
       // --- recorder
@@ -199,7 +240,8 @@ export function startExport(
       const combined = new MediaStream([...stream.getVideoTracks(), ...(track ? [track] : [])]);
       cleanups.push(() => combined.getTracks().forEach((t) => t.stop()));
 
-      const vBitrate = videoBitrate(width, height, opts.fps);
+      const content = job.background.kind === "video" ? "motion" : "static";
+      const vBitrate = videoBitrate(width, height, opts.fps, content);
       const aBitrate = AUDIO_BITRATE[opts.audioQuality];
       const recorder = new MediaRecorder(combined, {
         mimeType: fmt.mime,
@@ -212,37 +254,70 @@ export function startExport(
         if (e.data.size > 0) chunks.push(e.data);
       };
       recorder.onerror = () => {
-        recorderError = new Error("The browser's recorder stopped unexpectedly.");
+        recorderError = new ExportError("recorder", "The browser's recorder stopped unexpectedly.");
       };
       const stopped = new Promise<void>((resolve) => {
         recorder.onstop = () => resolve();
       });
       cleanups.push(() => {
         if (recorder.state !== "inactive") recorder.stop();
+        chunks.length = 0;
       });
 
-      // --- keep the screen awake and note if the tab goes to the background
+      // --- keep the screen awake
       try {
         const lock = await navigator.wakeLock?.request("screen");
         if (lock) cleanups.push(() => void lock.release());
       } catch {
         /* not available */
       }
+
+      // --- tab hidden: pause the recording and the audio clock together, resume when back
       let interrupted = false;
+      let heldByUs = false;
+      let hiddenAt = 0;
+      let pausedMs = 0;
+      let lastClock = -1;
+      let lastClockAt = performance.now();
       const onVisibility = () => {
-        if (document.hidden) interrupted = true;
+        if (document.hidden) {
+          if (heldByUs) return;
+          heldByUs = true;
+          interrupted = true;
+          hiddenAt = performance.now();
+          if (recorder.state === "recording") recorder.pause();
+          bg.video?.pause();
+          void ac.suspend().catch(() => {});
+        } else if (heldByUs) {
+          heldByUs = false;
+          pausedMs += performance.now() - hiddenAt;
+          void (async () => {
+            await ac.resume().catch(() => {});
+            if (bg.video) await bg.video.play().catch(() => {});
+            if (recorder.state === "paused") recorder.resume();
+            lastClockAt = performance.now();
+          })();
+        }
       };
       document.addEventListener("visibilitychange", onVisibility);
       cleanups.push(() => document.removeEventListener("visibilitychange", onVisibility));
+      cleanups.push(() => {
+        // never leave the shared context suspended for the next job
+        if (heldByUs) void ac.resume().catch(() => {});
+      });
 
-      const draw = (t: number) =>
+      const stampWatermark = watermark ? prepareWatermark(ctx, width, height, watermark) : null;
+      const draw = (t: number) => {
         renderFrame(ctx, width, height, {
           t,
           lines: job.lines,
           style: job.style,
           background: job.background,
           source: bg.source,
+          backgroundLayer: layer,
         });
+        stampWatermark?.();
+      };
       const syncVideo = (t: number) => {
         const v = bg.video;
         if (!v || !v.duration) return;
@@ -257,7 +332,7 @@ export function startExport(
         bg.video.currentTime = 0;
         await bg.video.play().catch(() => {});
       }
-      if (cancelled) throw new ExportCancelled();
+      checkCancelled();
 
       recorder.start(1000);
       const t0 = ac.currentTime + START_DELAY;
@@ -267,6 +342,7 @@ export function startExport(
         master.gain.setValueAtTime(1, fadeStart);
         master.gain.linearRampToValueAtTime(0, t0 + duration);
       }
+      lastClockAt = performance.now();
 
       let drawn = 0;
       const frameDur = 1 / opts.fps;
@@ -278,7 +354,21 @@ export function startExport(
         const tick = () => {
           if (cancelled) return reject(new ExportCancelled());
           if (recorderError) return reject(recorderError);
-          const t = Math.max(0, ac.currentTime - t0);
+
+          // Watchdog: if the audio clock stops while we're in front, audio has been cut off (a
+          // locked phone, a revoked permission). Fail with a clear message instead of hanging.
+          const clock = ac.currentTime;
+          const nowMs = performance.now();
+          if (clock !== lastClock) {
+            lastClock = clock;
+            lastClockAt = nowMs;
+          } else if (!document.hidden && !heldByUs && nowMs - lastClockAt > STALL_MS) {
+            return reject(
+              new ExportError("audio-blocked", "Audio stopped during the export. Keep the screen on and this tab in front, then try again."),
+            );
+          }
+
+          const t = Math.max(0, clock - t0);
           if (t >= duration) {
             draw(Math.max(0, duration - 0.001));
             videoTrack?.requestFrame?.();
@@ -311,6 +401,7 @@ export function startExport(
       await stopped;
 
       let blob = new Blob(chunks, { type: fmt.mime.split(";")[0] });
+      chunks.length = 0;
       if (fmt.format === "webm") blob = await fixWebmDuration(blob);
 
       return {
@@ -320,10 +411,14 @@ export function startExport(
         height,
         durationSec: duration,
         interrupted,
+        pausedSec: pausedMs / 1000,
         achievedFps: drawn / Math.max(duration, 0.001),
         videoBitrate: vBitrate,
         audioBitrate: aBitrate,
+        watermarked: watermark !== null,
       };
+    } catch (e) {
+      throw toExportError(e);
     } finally {
       cleanup();
     }

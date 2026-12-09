@@ -49,7 +49,22 @@ npm run dev
 - **Audio mix** in Web Audio: music volume, fade-out at the end, and optionally the background video's own sound mixed in at its own volume
 - Live view of the frames being recorded, progress bar, cancel, then an in-page player and download
 - WebM duration is patched in afterwards (`webm-duration-fix`) so the file is seekable
-- Export runs in real time and silently. Keep the tab in front: a hidden tab throttles drawing, and the dialog warns if that happened
+- Export runs in real time and silently (see Phase 6 for what happens when the tab is hidden)
+
+## Phase 6
+
+Performance and production.
+
+- **Watermark and licence.** Exports carry a small "Made with Lyrics Video Studio" mark (`lib/render/watermark.ts`), stamped after the lyrics. A licence key unlocks changing or removing it. Keys are ECDSA P-256 signatures checked offline in the browser (`lib/license`); only the public key ships. Set it up once with `npm run license:init` (writes `.license/private.jwk.json`, which is git-ignored: back it up, never commit it), then issue keys with `npm run license:issue -- --to "Name" [--days 365]`. Until `init` has run, no key is accepted and the mark always stays. This is a deterrent, not DRM: anyone who edits the JavaScript can skip a check that runs in their own browser.
+- **Background queue.** "Add to queue" snapshots the project (lines, style, background, song) and returns at once, so you can keep editing, close the dialog, or queue other sizes and shapes. One job records at a time. The header button shows progress. Finished videos are written to IndexedDB (kept on disk by the browser, not in memory); the newest three are kept.
+- **Error recovery.** Each panel sits in an error boundary, so one crash doesn't take down the editor; `app/error.tsx` and `global-error.tsx` catch the rest. Failed exports are classified (memory, encoder, blocked audio, decode, background) and offer a lighter retry (30 fps, then a smaller size, then standard sound). An unreadable saved session is set aside, not overwritten, and can be downloaded. Autosave retries after a failed write.
+- **Crash recovery.** A flag is set while the app is open and cleared on a clean close; if it's still there next time, the resume prompt says the last session ended unexpectedly. Only one tab autosaves (Web Locks), so two tabs can't overwrite each other; the second can take over. Autosave also flushes on `pagehide`. Queued or running exports become "interrupted" after a reload and can be run again.
+- **Memory.** Lyric layout is cached rather than re-measured every frame. Colour and image backgrounds are drawn once per export instead of per frame. Lyric rows are memoised and the timeline mounts only blocks near the visible window, which matters for songs with thousands of lines. Object URLs are revoked, the decoded song is shared between queued jobs of the same file and released when the queue goes idle, and results aren't held in RAM.
+- **Mobile.** Sizes are capped on phones (1080p / 30 fps, 720p on low-memory devices) and MP4 is preferred. The audio context is unlocked in the tap that queues a job (iOS blocks it otherwise), and a stalled audio clock fails with a clear message instead of hanging. Finished videos can go through the share sheet. Touch handles on timeline blocks are larger, and the viewport and safe areas are set.
+- **Export speed and size.** Hiding the tab pauses the recording and the audio together and resumes on return, so the file stays in sync. Still backgrounds use about 45% of the bitrate of moving footage, which keeps files much smaller at the same look.
+- **Also fixed.** Download names now keep non-Latin titles (Khmer, Japanese…); before, `\w` erased them down to "lyric-video".
+
+Tests: `npm test` (Vitest) covers the pure logic: error classification and retry steps, device limits, bitrate, queue state, layout cache, filename and licence checks.
 
 ## Layout
 
@@ -74,4 +89,4 @@ src/
 
 ## Next
 
-All five phases are in. Possible next steps: per-word timestamps (enhanced LRC), the 15 text animation effects, SRT import, and faster-than-real-time export with WebCodecs.
+All six phases are in. Possible next steps: faster-than-real-time export with WebCodecs and a muxer (the main thing the queue doesn't change: each export still takes as long as the song), per-word timestamps (enhanced LRC), the 15 text animation effects, and SRT import.

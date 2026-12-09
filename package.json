@@ -1,19 +1,22 @@
 {
-  "name": "next-video-lyrics",
-  "version": "1.0.1",
+  "name": "video-lyrics-maker",
+  "version": "1.1.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "license:init": "node scripts/license.mjs init",
+    "license:issue": "node scripts/license.mjs issue"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
     "fflate": "^0.8.3",
     "lucide-react": "^0.468.0",
     "music-metadata": "^11.0.0",
-    "next": "^16.0.0",
+    "next": "^16.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-rnd": "^10.5.6",
@@ -28,6 +31,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "tailwindcss": "^4.0.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "vitest": "^5.1.2"
   }
 }
