@@ -100,6 +100,19 @@ export default function Home() {
           </ErrorBoundary>
         </div>
       </main>
+      <footer className="border-t border-stage/60">
+        <div className="mx-auto max-w-7xl px-4 py-6">
+          <div className="flex flex-col gap-2 text-center md:flex-row md:items-center md:justify-between md:text-left">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              © {new Date().getFullYear()} Lyrics Video Studio. All rights reserved.
+            </p>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400 md:justify-end">
+              <span>Version: {process.env.APP_VERSION}</span>
+            </div>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

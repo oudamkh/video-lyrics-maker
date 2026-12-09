@@ -10,7 +10,7 @@ export interface WatermarkSpec {
 }
 
 export const DEFAULT_WATERMARK: WatermarkSpec = {
-  text: "Made with Lyrics Video Studio",
+  text: "",
   position: "bottom-right",
   opacity: 0.75,
   sizePct: 2.4,
