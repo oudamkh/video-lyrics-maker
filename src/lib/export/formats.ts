@@ -61,7 +61,12 @@ export const QUALITIES = [
   { shortSide: 2160, label: "4K · 2160p", bpp: 0.1 },
 ] as const;
 
-export const FPS_OPTIONS = [25, 30, 60] as const;
+/** 15–24 suit phones and slow machines; 23.976 / 29.97 / 59.94 are the exact NTSC rates (24000/1001 etc.); 25 / 50 match PAL; 30 / 60 are the web standards. */
+export const FPS_OPTIONS = [15, 20, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60] as const;
+
+/** Lyric videos are mostly flat graphics, so they compress well: the profile trades size for headroom. */
+export type BitrateProfile = "small" | "balanced" | "best";
+export const BITRATE_FACTOR: Record<BitrateProfile, number> = { small: 0.45, balanced: 0.7, best: 1 };
 
 export type AudioQuality = "original" | "high" | "standard";
 export const AUDIO_BITRATE: Record<AudioQuality, number> = {
@@ -70,21 +75,12 @@ export const AUDIO_BITRATE: Record<AudioQuality, number> = {
   standard: 128_000,
 };
 
-/**
- * Lyric videos are mostly still frames, which encoders squeeze very well. With a colour or image
- * background the target can be much lower than for moving footage at the same visual quality.
- */
-export const STATIC_BITRATE_FACTOR = 0.45;
-const MIN_VIDEO_BITRATE = 1_500_000;
-
-export type ContentKind = "static" | "motion";
-
 /** Target video bitrate from pixels per second, with a lower bits-per-pixel at larger sizes. */
-export function videoBitrate(width: number, height: number, fps: number, content: ContentKind = "motion"): number {
+export function videoBitrate(width: number, height: number, fps: number, profile: BitrateProfile = "balanced"): number {
   const tier = QUALITIES.find((q) => q.shortSide >= Math.min(width, height)) ?? QUALITIES[QUALITIES.length - 1];
-  const factor = content === "static" ? STATIC_BITRATE_FACTOR : 1;
-  const raw = Math.round(width * height * fps * tier.bpp * factor);
-  return Math.min(50_000_000, Math.max(MIN_VIDEO_BITRATE, raw));
+  // frame rate costs less than linearly: neighbouring frames are nearly identical
+  const rate = width * height * Math.pow(fps / 30, 0.8) * 30;
+  return Math.min(50_000_000, Math.max(800_000, Math.round(rate * tier.bpp * BITRATE_FACTOR[profile])));
 }
 
 export function estimateBytes(
@@ -93,53 +89,7 @@ export function estimateBytes(
   fps: number,
   audio: AudioQuality,
   seconds: number,
-  content: ContentKind = "motion",
+  profile: BitrateProfile = "balanced",
 ) {
-  return ((videoBitrate(width, height, fps, content) + AUDIO_BITRATE[audio]) * seconds) / 8;
-}
-
-// ---- encoder probe -----------------------------------------------------------------------------
-
-function avcCodec(width: number, height: number, fps: number): string {
-  const rate = width * height * fps;
-  const levels: [number, number][] = [
-    [27.6e6, 0x1f], // 3.1
-    [62.9e6, 0x28], // 4.0
-    [133.8e6, 0x2a], // 4.2
-    [151e6, 0x32], // 5.0
-    [251.6e6, 0x33], // 5.1
-  ];
-  const level = levels.find(([max]) => rate <= max)?.[1] ?? 0x34; // 5.2
-  return `avc1.6400${level.toString(16).toUpperCase().padStart(2, "0")}`;
-}
-
-function vp9Codec(width: number, height: number, fps: number): string {
-  const rate = width * height * fps;
-  const level = rate <= 27.7e6 ? "31" : rate <= 83.6e6 ? "41" : rate <= 534e6 ? "51" : "52";
-  return `vp09.00.${level}.08`;
-}
-
-/**
- * Asks WebCodecs whether this browser can encode the size and frame rate. MediaRecorder uses the same
- * encoders, so "no" is a strong warning; "unknown" means the browser can't say.
- */
-export async function probeEncoder(
-  format: ContainerFormat,
-  width: number,
-  height: number,
-  fps: number,
-): Promise<"yes" | "no" | "unknown"> {
-  if (typeof VideoEncoder === "undefined") return "unknown";
-  try {
-    const r = await VideoEncoder.isConfigSupported({
-      codec: format === "mp4" ? avcCodec(width, height, fps) : vp9Codec(width, height, fps),
-      width,
-      height,
-      framerate: fps,
-      bitrate: videoBitrate(width, height, fps),
-    });
-    return r.supported ? "yes" : "no";
-  } catch {
-    return "unknown";
-  }
+  return ((videoBitrate(width, height, fps, profile) + AUDIO_BITRATE[audio]) * seconds) / 8;
 }

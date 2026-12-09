@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { safeFileName } from "@/lib/filename";
-import { projectSchema, type ProjectData } from "./schema";
+import { parseProject } from "./migrate";
+import type { ProjectData } from "./schema";
 import { snapshot } from "./serialize";
 
 export const PROJECT_EXT = ".lvs";
@@ -17,7 +17,7 @@ export async function exportProjectFile(): Promise<{ blob: Blob; name: string }>
   if (background) files["media/background"] = [new Uint8Array(await background.arrayBuffer()), { level: 0 }];
 
   const bytes = zipSync(files);
-  const safe = safeFileName(data.title);
+  const safe = (data.title ?? "lyric-video").replace(/[^\w\- ]+/g, "").trim() || "lyric-video";
   return { blob: new Blob([asBlobPart(bytes)], { type: "application/zip" }), name: `${safe}${PROJECT_EXT}` };
 }
 
@@ -46,10 +46,8 @@ export async function importProjectFile(file: File): Promise<LoadedProject> {
   } catch {
     throw new Error("The project data in this file is damaged.");
   }
-  const parsed = projectSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new Error("This project file is damaged, or was made by a newer version of the app.");
-  }
+  const parsed = parseProject(json);
+  if (!parsed.ok) throw new Error(parsed.error);
   const data = parsed.data;
 
   const audioBytes = entries["media/audio"];

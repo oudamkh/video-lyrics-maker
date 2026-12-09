@@ -2,6 +2,7 @@
 
 import { CheckField, ColorField, RangeField, SegmentedField, SelectField } from "@/components/ui";
 import { FONTS } from "@/lib/fonts";
+import { useProjectStore } from "@/store/project-store";
 import { useStyleStore } from "@/store/style-store";
 import type { FontKey } from "@/types/style";
 
@@ -13,9 +14,16 @@ const weightOptions = [400, 600, 800, 900].map((w) => ({
 
 export function StylePanel() {
   const { style, setStyle, resetStyle } = useStyleStore();
+  const trackName = useProjectStore((s) => s.tracks.find((t) => t.id === s.activeTrackId)?.name);
+  const trackCount = useProjectStore((s) => s.tracks.length);
 
   return (
     <div className="space-y-5">
+      {trackCount > 1 && (
+        <p className="rounded-lg bg-ink px-3 py-2 text-sm text-mute">
+          Styling track <span className="font-semibold text-text">{trackName}</span>
+        </p>
+      )}
       <fieldset className="space-y-3">
         <legend className="mb-2 text-sm font-semibold">Text</legend>
         <div className="grid grid-cols-2 gap-3">
@@ -62,10 +70,14 @@ export function StylePanel() {
           ]}
           onChange={(align) => setStyle({ align })}
         />
+        <RangeField label="Horizontal position" value={style.posX ?? 0.5} min={0} max={1} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(posX) => setStyle({ posX })} />
         <RangeField label="Vertical position" value={style.posY} min={0.1} max={0.9} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(posY) => setStyle({ posY })} />
         <RangeField label="Text width" value={style.maxWidth} min={0.4} max={0.95} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onChange={(maxWidth) => setStyle({ maxWidth })} />
         <RangeField label="Line spacing" value={style.lineHeight} min={1} max={1.8} step={0.05} onChange={(lineHeight) => setStyle({ lineHeight })} />
         <RangeField label="Fade in and out" value={style.fade} min={0} max={0.5} step={0.01} format={(v) => `${v.toFixed(2)} s`} onChange={(fade) => setStyle({ fade })} />
+        <button type="button" onClick={() => setStyle({ posX: 0.5, posY: 0.5 })} className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-raised">
+          Centre the lyrics
+        </button>
         <CheckField label="Show the next line, dimmed" checked={style.showNext} onChange={(showNext) => setStyle({ showNext })} />
       </fieldset>
 

@@ -4,7 +4,7 @@ import { useId } from "react";
 
 const label = "mb-1 flex items-center justify-between text-sm text-mute";
 
-export function RangeField(p: Readonly<{
+export function RangeField(p: {
   label: string;
   value: number;
   min: number;
@@ -12,7 +12,7 @@ export function RangeField(p: Readonly<{
   step: number;
   onChange: (v: number) => void;
   format?: (v: number) => string;
-}>) {
+}) {
   const id = useId();
   return (
     <div>
@@ -28,17 +28,13 @@ export function RangeField(p: Readonly<{
         step={p.step}
         value={p.value}
         onChange={(e) => p.onChange(Number(e.target.value))}
-        className="w-full accent-stage"
+        className="w-full accent-[var(--color-stage)]"
       />
     </div>
   );
 }
 
-export function ColorField(p: Readonly<{
-  label: string;
-  value: string;
-  onChange: (v: string) => void
-}>) {
+export function ColorField(p: { label: string; value: string; onChange: (v: string) => void }) {
   const id = useId();
   return (
     <div>
@@ -57,12 +53,12 @@ export function ColorField(p: Readonly<{
   );
 }
 
-export function SelectField<T extends string | number>(p: Readonly<{
+export function SelectField<T extends string | number>(p: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
-}>) {
+}) {
   const id = useId();
   return (
     <div>
@@ -89,12 +85,12 @@ export function SelectField<T extends string | number>(p: Readonly<{
   );
 }
 
-export function SegmentedField<T extends string>(p: Readonly<{
+export function SegmentedField<T extends string>(p: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
-}>) {
+}) {
   return (
     <div role="radiogroup" aria-label={p.label}>
       <div className={label}>
@@ -120,20 +116,35 @@ export function SegmentedField<T extends string>(p: Readonly<{
   );
 }
 
-export function CheckField(p: Readonly<{
-  label: string;
-  checked: boolean;
-  onChange: (v: boolean) => void
-}>) {
+export function CheckField(p: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex items-center gap-2 text-sm">
       <input
         type="checkbox"
         checked={p.checked}
         onChange={(e) => p.onChange(e.target.checked)}
-        className="size-4 accent-stage"
+        className="size-4 accent-[var(--color-stage)]"
       />
       {p.label}
     </label>
+  );
+}
+
+export function TextField(p: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; maxLength?: number }) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className={label}>
+        <span>{p.label}</span>
+      </label>
+      <input
+        id={id}
+        value={p.value}
+        maxLength={p.maxLength}
+        placeholder={p.placeholder}
+        onChange={(e) => p.onChange(e.target.value)}
+        className="w-full rounded-md border border-line bg-ink px-3 py-2.5 text-sm placeholder:text-mute sm:py-2"
+      />
+    </div>
   );
 }

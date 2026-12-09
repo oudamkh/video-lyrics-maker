@@ -58,7 +58,7 @@ export function Waveform() {
       <div
         ref={containerRef}
         aria-label="Audio waveform. Click to seek."
-        className={`min-h-26 ${url ? "" : "grid place-items-center"}`}
+        className={`min-h-[104px] ${url ? "" : "grid place-items-center"}`}
       >
         {!url && <p className="text-sm text-mute">The waveform appears after you add a song.</p>}
         {url && !ready && <p className="text-sm text-mute">Reading audio…</p>}

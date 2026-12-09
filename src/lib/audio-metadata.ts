@@ -16,6 +16,7 @@ export async function extractAudioMetadata(file: File): Promise<AudioMeta> {
       duration: m.format.duration ?? null,
       bitrate: m.format.bitrate ? Math.round(m.format.bitrate / 1000) : null,
       sampleRate: m.format.sampleRate ?? null,
+      codec: m.format.codec ?? null,
       coverUrl,
     };
   } catch {
@@ -26,6 +27,7 @@ export async function extractAudioMetadata(file: File): Promise<AudioMeta> {
       duration: null,
       bitrate: null,
       sampleRate: null,
+      codec: null,
       coverUrl: null,
     };
   }
