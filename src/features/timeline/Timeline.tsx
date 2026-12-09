@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Magnet, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { usePlayerStore } from "@/store/player-store";
 import { useProjectStore } from "@/store/project-store";
@@ -38,6 +38,11 @@ export function Timeline() {
   const { pps, snapOn, snapStep, selectedId, setPps, setSnapOn, setSnapStep } = useTimelineStore();
   const scrollerRef = useRef<HTMLDivElement>(null);
 
+  // Only blocks near the visible part of the timeline are mounted. A long song with thousands of
+  // lines would otherwise keep thousands of draggable elements alive.
+  const [view, setView] = useState({ left: 0, width: 1200 });
+  const lastLeft = useRef(0);
+
   const { map: lanes, laneCount } = useMemo(() => assignLanes(lines), [lines]);
   const untimed = lines.filter((l) => l.start === null).length;
   const width = Math.max(duration * pps, 1);
@@ -63,6 +68,36 @@ export function Timeline() {
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const measure = () => {
+      lastLeft.current = el.scrollLeft;
+      setView({ left: el.scrollLeft, width: el.clientWidth });
+    };
+    const onScroll = () => {
+      // update in coarse steps; a block-by-block refresh on every pixel isn't needed
+      if (Math.abs(el.scrollLeft - lastLeft.current) > el.clientWidth / 4) measure();
+    };
+    measure();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+    };
+  }, [ready, pps]);
+
+  const visible = useMemo(() => {
+    const margin = view.width; // one screen of slack either side
+    const from = Math.max(0, view.left - margin) / pps;
+    const to = (view.left + view.width + margin) / pps;
+    return lines.filter(
+      (l) => l.start !== null && l.end !== null && l.end >= from && l.start <= to,
+    );
+  }, [lines, view, pps]);
 
   function seekFromPointer(e: React.PointerEvent) {
     const el = scrollerRef.current;
@@ -157,19 +192,17 @@ export function Timeline() {
                 }}
                 onPointerDown={(e) => e.target === e.currentTarget && seekFromPointer(e)}
               >
-                {lines.map((line) =>
-                  line.start !== null && line.end !== null ? (
-                    <LyricBlock
-                      key={line.id}
-                      line={line}
-                      lane={lanes.get(line.id) ?? 0}
-                      pps={pps}
-                      selected={line.id === selectedId}
-                      snapOn={snapOn}
-                      snapStep={snapStep}
-                    />
-                  ) : null,
-                )}
+                {visible.map((line) => (
+                  <LyricBlock
+                    key={line.id}
+                    line={line}
+                    lane={lanes.get(line.id) ?? 0}
+                    pps={pps}
+                    selected={line.id === selectedId}
+                    snapOn={snapOn}
+                    snapStep={snapStep}
+                  />
+                ))}
               </div>
               <Playhead pps={pps} scrollerRef={scrollerRef} />
             </div>

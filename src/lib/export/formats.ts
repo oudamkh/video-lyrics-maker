@@ -70,14 +70,32 @@ export const AUDIO_BITRATE: Record<AudioQuality, number> = {
   standard: 128_000,
 };
 
+/**
+ * Lyric videos are mostly still frames, which encoders squeeze very well. With a colour or image
+ * background the target can be much lower than for moving footage at the same visual quality.
+ */
+export const STATIC_BITRATE_FACTOR = 0.45;
+const MIN_VIDEO_BITRATE = 1_500_000;
+
+export type ContentKind = "static" | "motion";
+
 /** Target video bitrate from pixels per second, with a lower bits-per-pixel at larger sizes. */
-export function videoBitrate(width: number, height: number, fps: number): number {
+export function videoBitrate(width: number, height: number, fps: number, content: ContentKind = "motion"): number {
   const tier = QUALITIES.find((q) => q.shortSide >= Math.min(width, height)) ?? QUALITIES[QUALITIES.length - 1];
-  return Math.min(50_000_000, Math.round(width * height * fps * tier.bpp));
+  const factor = content === "static" ? STATIC_BITRATE_FACTOR : 1;
+  const raw = Math.round(width * height * fps * tier.bpp * factor);
+  return Math.min(50_000_000, Math.max(MIN_VIDEO_BITRATE, raw));
 }
 
-export function estimateBytes(width: number, height: number, fps: number, audio: AudioQuality, seconds: number) {
-  return ((videoBitrate(width, height, fps) + AUDIO_BITRATE[audio]) * seconds) / 8;
+export function estimateBytes(
+  width: number,
+  height: number,
+  fps: number,
+  audio: AudioQuality,
+  seconds: number,
+  content: ContentKind = "motion",
+) {
+  return ((videoBitrate(width, height, fps, content) + AUDIO_BITRATE[audio]) * seconds) / 8;
 }
 
 // ---- encoder probe -----------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { safeFileName } from "@/lib/filename";
 import { projectSchema, type ProjectData } from "./schema";
 import { snapshot } from "./serialize";
 
@@ -16,7 +17,7 @@ export async function exportProjectFile(): Promise<{ blob: Blob; name: string }>
   if (background) files["media/background"] = [new Uint8Array(await background.arrayBuffer()), { level: 0 }];
 
   const bytes = zipSync(files);
-  const safe = (data.title ?? "lyric-video").replace(/[^\w\- ]+/g, "").trim() || "lyric-video";
+  const safe = safeFileName(data.title);
   return { blob: new Blob([asBlobPart(bytes)], { type: "application/zip" }), name: `${safe}${PROJECT_EXT}` };
 }
 

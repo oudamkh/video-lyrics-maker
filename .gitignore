@@ -52,3 +52,6 @@ Thumbs.db
 *.mov
 *.wmv
 /package-lock.json
+
+# License signing key (PRIVATE: never commit)
+.license/

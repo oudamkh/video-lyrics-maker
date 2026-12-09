@@ -14,6 +14,11 @@ export interface FrameInput {
   style: LyricStyle;
   background: BackgroundConfig;
   source: BackgroundSource | null;
+  /**
+   * A pre-drawn background (colour, image and darkening already composited at W×H). Saves redoing
+   * the scale-and-dim every frame during export. Leave it out for a moving video background.
+   */
+  backgroundLayer?: CanvasImageSource | null;
 }
 
 interface Timed {
@@ -43,10 +48,28 @@ export function drawBackground(
   }
 }
 
+/** Draws the still parts of the background once. Returns null where there's no canvas to use. */
+export function makeBackgroundLayer(
+  W: number,
+  H: number,
+  bg: BackgroundConfig,
+  source: BackgroundSource | null,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  drawBackground(ctx, W, H, bg, source);
+  return c;
+}
+
 /** One deterministic frame: same input, same pixels. Export (Phase 5) reuses this. */
 export function renderFrame(ctx: CanvasRenderingContext2D, W: number, H: number, f: FrameInput) {
   const { t, style } = f;
-  drawBackground(ctx, W, H, f.background, f.source);
+  if (f.backgroundLayer) ctx.drawImage(f.backgroundLayer, 0, 0, W, H);
+  else drawBackground(ctx, W, H, f.background, f.source);
 
   const timed: Timed[] = [];
   for (const l of f.lines) {

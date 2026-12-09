@@ -45,7 +45,7 @@ function LyricBlockImpl({ line, lane, pps, selected, snapOn, snapStep }: Readonl
     else setLineTimes(line.id, start + step, end + step);
   }
 
-  const handle = "!w-2 !cursor-ew-resize bg-stage/70 opacity-0 hover:opacity-100 focus:opacity-100";
+  const handle = "!w-2 pointer-coarse:!w-5 !cursor-ew-resize bg-stage/70 opacity-0 hover:opacity-100 focus:opacity-100";
 
   return (
     <Rnd
@@ -68,7 +68,7 @@ function LyricBlockImpl({ line, lane, pps, selected, snapOn, snapStep }: Readonl
         else setLineTimes(line.id, start, snap((pos.x + ref.offsetWidth) / pps));
         resync();
       }}
-      className="z-10"
+      className="z-10 touch-none"
     >
       <div
         role="button"
